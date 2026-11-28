@@ -95,6 +95,15 @@
     border: 1px solid rgba(245,184,61,.35); }
   .banner .turn { font-size: 28px; font-weight: 800; margin-top: 4px; word-break: break-word; }
   .banner .tiny { color: var(--muted); font-size: 13px; text-transform: uppercase; letter-spacing: 1px; }
+  .hold { position: relative; margin: 14px 0; border-radius: 20px; min-height: 230px; display: grid; place-items: center; text-align: center;
+    padding: 24px 16px; background: #111318; border: 2px dashed var(--line); touch-action: none; user-select: none;
+    -webkit-user-select: none; -webkit-touch-callout: none; cursor: pointer; }
+  .hold .hold-secret { display: none; }
+  .hold.on { border-style: solid; border-color: var(--accent); }
+  .hold.on .hold-secret { display: block; }
+  .hold.on .hold-cover { display: none; }
+  .hold-title { font-size: 22px; font-weight: 800; margin: 10px 0 4px; }
+  .hidden { display: none !important; }
 </style>
 </head>
 <body>
@@ -509,15 +518,16 @@
       return `
         <div class="topbar"><span>${esc(p.name)}</span><span>${game.revealIdx + 1} / ${game.players.length}</span></div>
         ${settings.categoryShown && game.category ? `<div class="hint" style="text-align:center">Category: ${esc(catLabel(game.category))}</div>` : ""}
-        <div class="reveal-box">
+        <div class="hold" data-hold oncontextmenu="return false"><div class="hold-cover"><div class="emoji">👆</div><div class="hold-title">Hold to see your word</div><div class="hint">Let go to hide it</div></div><div class="hold-secret">
           ${isWhite
             ? `<div class="emoji">🎩</div><div class="word">You are Mr. White</div>
                <p class="sub">You have no word. Listen to the others, blend in, and try to guess their word.</p>`
             : `${isSpy ? `<div style="margin-bottom:12px"><span class="tag spy">Spy</span></div>` : ""}
                <p class="sub" style="margin:0">Your secret word</p><div class="word">${esc(p.word)}</div>
                <p class="sub">${isSpy ? "You are the Spy. Blend in with the civilians." : "Don't say it out loud. Someone may have a different word."}</p>`}
-        </div>
-        <button class="btn" data-act="hide">${last ? "Hide & start round" : "Hide & pass on"}</button>`;
+        </div></div>
+        <button class="btn need-hold${ui.held ? "" : " hidden"}" data-act="hide">${last ? "Done, start round" : "Done, pass on"}</button>
+        ${ui.held ? "" : `<div class="hint center need-hold-hint">Hold the card above to see your word.</div>`}`;
     },
 
     discuss() {
@@ -649,12 +659,12 @@
       return `
         <div class="topbar"><span>${esc(p.name)}</span><span></span></div>
         ${settings.categoryShown && game.category ? `<div class="hint" style="text-align:center">Category: ${esc(catLabel(game.category))}</div>` : ""}
-        <div class="reveal-box">
+        <div class="hold" data-hold oncontextmenu="return false"><div class="hold-cover"><div class="emoji">👆</div><div class="hold-title">Hold to see your word</div><div class="hint">Let go to hide it</div></div><div class="hold-secret">
           ${p.role === "white" ? `<div class="emoji">🎩</div><div class="word">You are Mr. White</div>`
             : `${isSpy ? `<div style="margin-bottom:12px"><span class="tag spy">Spy</span></div>` : ""}
                <p class="sub" style="margin:0">Your secret word</p><div class="word">${esc(p.word)}</div>`}
-        </div>
-        <button class="btn" data-act="backDiscuss">Hide</button>`;
+        </div></div>
+        <button class="btn" data-act="backDiscuss">Done</button>`;
     },
 
     rules() {
@@ -673,11 +683,28 @@
     },
   };
 
+  // ---------- press-and-hold reveal ----------
+  const holdOff = () => document.querySelectorAll(".hold.on").forEach(el => el.classList.remove("on"));
+  document.addEventListener("pointerdown", e => {
+    const el = e.target.closest && e.target.closest("[data-hold]");
+    if (!el) return;
+    e.preventDefault();
+    el.classList.add("on");
+    try { el.setPointerCapture(e.pointerId); } catch {}
+    ui.held = true;
+    document.querySelectorAll(".need-hold").forEach(b => b.classList.remove("hidden"));
+    document.querySelectorAll(".need-hold-hint").forEach(b => b.remove());
+  });
+  for (const ev of ["pointerup", "pointercancel", "touchend", "touchcancel"]) document.addEventListener(ev, holdOff);
+  window.addEventListener("blur", holdOff);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) holdOff(); });
+
   // ---------- render & events ----------
   const app = document.getElementById("app");
   function render() {
     const screen = ui.showRules ? "rules" : game ? game.screen : "setup";
-    app.innerHTML = views[screen]();
+    app.innerHTML = views[screen]() + (game && ["discuss", "vote", "eliminated", "peek"].includes(screen)
+      ? `<div class="center" style="margin-top:18px"><button class="linkbtn" style="color:var(--spy)" data-act="endGame">End game</button></div>` : "");
     window.scrollTo(0, 0);
     const f = app.querySelector("#nameIn, #guessIn");
     if (f && screen === "whiteGuess") f.focus();
@@ -730,6 +757,7 @@
       case "closeRules": ui.showRules = false; break;
       case "show": ui.revealed = true; break;
       case "hide":
+        ui.held = false;
         ui.revealed = false;
         if (game.revealIdx < game.players.length - 1) game.revealIdx++;
         else {
@@ -760,6 +788,7 @@
       case "peekOne": game.peekIdx = i; game.screen = "peekOne"; break;
       case "again": startGame(); return;
       case "toSetup": game = null; break;
+      case "endGame": if (!confirm("End this game? Players and scores are kept, and you can change settings.")) return; game = null; break;
     }
     persist(); render();
   });

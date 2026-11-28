@@ -124,6 +124,15 @@
   details { margin-top: 10px; }
   summary { color: var(--muted); font-size: 14px; cursor: pointer; padding: 6px 0; }
   .small { font-size: 13px; }
+  .hold { position: relative; margin: 14px 0; border-radius: 20px; min-height: 230px; display: grid; place-items: center; text-align: center;
+    padding: 24px 16px; background: #111318; border: 2px dashed var(--line); touch-action: none; user-select: none;
+    -webkit-user-select: none; -webkit-touch-callout: none; cursor: pointer; }
+  .hold .hold-secret { display: none; }
+  .hold.on { border-style: solid; border-color: var(--accent); }
+  .hold.on .hold-secret { display: block; }
+  .hold.on .hold-cover { display: none; }
+  .hold-title { font-size: 22px; font-weight: 800; margin: 10px 0 4px; }
+  .hidden { display: none !important; }
 </style>
 </head>
 <body>
@@ -1687,7 +1696,8 @@
       <span class="left"><span class="dot ${connected ? `on` : ``}"></span>${connected ? `Live` : `Reconnecting`}${viaHttps ? ` <span style="opacity:.45;font-size:11px">(https)</span>` : ``}</span>
       <span class="code">${esc(room)}</span>
       <button class="linkbtn" data-act="rules">Rules</button>
-    </div>`;
+    </div>${host && S && [`reveal`, `clue`, `vote`, `result`, `whiteGuess`].includes(S.phase)
+      ? `<div style="text-align:right;margin:-6px 0 6px"><button class="linkbtn" style="color:var(--spy)" data-act="endGame">End game</button></div>` : ``}`;
   }
 
   function roleTag(role) {
@@ -1887,6 +1897,28 @@
     return html;
   }
 
+  // Press-and-hold card: the secret is only visible while a finger is down.
+  function holdCard(secretHtml) {
+    return `<div class="hold" data-hold oncontextmenu="return false">
+      <div class="hold-cover"><div class="emoji">👆</div><div class="hold-title">Hold to see your word</div><div class="hint">Let go to hide it</div></div>
+      <div class="hold-secret">${secretHtml}</div>
+    </div>`;
+  }
+  const holdOff = () => document.querySelectorAll(`.hold.on`).forEach(el => el.classList.remove(`on`));
+  document.addEventListener(`pointerdown`, e => {
+    const el = e.target.closest && e.target.closest(`[data-hold]`);
+    if (!el) return;
+    e.preventDefault();
+    el.classList.add(`on`);
+    try { el.setPointerCapture(e.pointerId); } catch {}
+    if (S && S.gameId) ui.heldGame = S.gameId;
+    document.querySelectorAll(`.need-hold`).forEach(b => b.classList.remove(`hidden`));
+    document.querySelectorAll(`.need-hold-hint`).forEach(b => b.remove());
+  });
+  for (const ev of [`pointerup`, `pointercancel`, `touchend`, `touchcancel`]) document.addEventListener(ev, holdOff);
+  window.addEventListener(`blur`, holdOff);
+  document.addEventListener(`visibilitychange`, () => { if (document.hidden) holdOff(); });
+
   function viewReveal(st) {
     const me = myPlayer(st);
     if (!me) return viewWaiting(st);
@@ -1899,30 +1931,24 @@
     if (!priv) {
       html += `<div class="card"><div class="wait"><span class="spin"></span> Dealing your secret word</div>
         <div class="hint">If this takes long, check your connection.</div></div>`;
-    } else if (!ui.showWord) {
-      html += `<div class="big">
-        <div class="emoji">🤫</div>
-        <p class="sub" style="margin-top:18px">Keep this screen to yourself.</p>
-        <div class="who" style="font-size:26px">Your secret word is ready</div>
-        <button class="btn" data-act="showWord">Tap to see your secret word</button>
-      </div>`;
     } else {
       const isWhite = priv.role === `white`;
       const isSpy = priv.role === `spy`;
-      html += `<div class="reveal-box">
-        ${isWhite
+      const secret = isWhite
           ? `<div class="emoji">🎩</div><div class="word">You are Mr. White</div>
              <p class="sub" style="margin:0">You have no word. Blend in, then guess the civilians word if you are caught.</p>`
           : `${isSpy ? `<div style="margin-bottom:12px">${roleTag(`spy`)}</div>` : ``}
              <p class="sub" style="margin:0">Your secret word</p><div class="word">${esc(priv.word)}</div>
              <p class="sub" style="margin:0">${isSpy
                ? `You are the Spy. Blend in with the civilians.`
-               : `Do not say it out loud. Someone may have a different word.`}</p>`}
-      </div>`;
+               : `Do not say it out loud. Someone may have a different word.`}</p>`;
+      html += `<p class="sub center" style="margin:6px 0 0">Keep this screen to yourself.</p>${holdCard(secret)}`;
+      const held = ui.heldGame === st.gameId;
       if (me.ready) {
         html += `<div class="ok" style="text-align:center">Ready. Waiting for the others.</div>`;
       } else {
-        html += `<button class="btn" data-act="ready">I have seen it</button>`;
+        html += `<button class="btn need-hold${held ? `` : ` hidden`}" data-act="ready">I have seen it</button>`;
+        if (!held) html += `<div class="hint center need-hold-hint">Hold the card above to see your word.</div>`;
       }
     }
     const pills = alive.map(p => {
@@ -1993,11 +2019,9 @@
     const priv = privateForMe(st);
     if (!priv) return ``;
     const body = priv.role === `white`
-      ? `You are Mr. White. You have no word.`
-      : priv.role === `spy`
-        ? `${roleTag(`spy`)} Your word: <b>${esc(priv.word)}</b>`
-        : `Your word: <b>${esc(priv.word)}</b>`;
-    return `<details><summary>Forgot your word?</summary><div class="card"><div class="small">${body}</div></div></details>`;
+      ? `<div class="word" style="font-size:26px">You are Mr. White</div><p class="sub" style="margin:0">You have no word.</p>`
+      : `${priv.role === `spy` ? `<div style="margin-bottom:8px">${roleTag(`spy`)}</div>` : ``}<p class="sub" style="margin:0">Your secret word</p><div class="word" style="font-size:30px">${esc(priv.word)}</div>`;
+    return `<details><summary>Forgot your word?</summary>${holdCard(body)}</details>`;
   }
 
   function viewClue(st) {
@@ -2327,7 +2351,6 @@
       }
       case `retryConnect`: retryConnect(); break;
       case `share`: shareInvite(); break;
-      case `showWord`: ui.showWord = true; render(); break;
       case `ready`: sendReady(); break;
       case `emptyClue`: sendClue(``); break;
       case `sel`: ui.voteSel = b.dataset.id; render(); break;
@@ -2337,6 +2360,7 @@
       case `nextRound`: nextRoundHost(); break;
       case `again`: playAgainHost(); break;
       case `toLobby`: backToLobbyHost(); break;
+      case `endGame`: if (confirm(`End this game for everyone? You can change settings and start a new one.`)) backToLobbyHost(); break;
       case `start`: startGameHost(); break;
       case `role`: hostSetRole(b.dataset.kind, Number(b.dataset.d)); break;
       case `lang`: hostSetLang(b.dataset.v); break;
